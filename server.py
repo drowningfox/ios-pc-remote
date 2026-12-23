@@ -346,6 +346,7 @@ class ActionBody(BaseModel):
     key: str | None = None
     keys: list[str] | None = None
     text: str | None = None
+    backspaces: int = 0
     enter: bool = False
     preserve_clipboard: bool = True
     count: int = 1
@@ -457,6 +458,9 @@ async def api_action(body: ActionBody, request: Request):
         return {"ok": ok}
     if t == "text" and body.text is not None:
         ok = await asyncio.to_thread(win_control.type_unicode_text, body.text, body.enter, body.preserve_clipboard)
+        return {"ok": ok}
+    if t == "live_edit":
+        ok = await asyncio.to_thread(win_control.type_unicode_direct, body.text or "", body.backspaces, body.enter)
         return {"ok": ok}
     raise HTTPException(status_code=400, detail="未知操作")
 
@@ -686,6 +690,12 @@ async def ws_endpoint(websocket: WebSocket):
                     str(msg.get("text", "")),
                     bool(msg.get("enter", False)),
                     bool(msg.get("preserve_clipboard", True)),
+                )
+            elif mtype == "live_edit":
+                win_control.type_unicode_direct(
+                    str(msg.get("text", "")),
+                    int(msg.get("backspaces", 0)),
+                    bool(msg.get("enter", False)),
                 )
             elif mtype == "master_vol":
                 res = await asyncio.to_thread(win_control.set_master_volume, int(msg.get("level", 50)))

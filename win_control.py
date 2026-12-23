@@ -38,6 +38,7 @@ MOUSEEVENTF_HWHEEL = 0x1000
 
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
 
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
@@ -341,6 +342,58 @@ def type_unicode_text(text: str, press_enter: bool = False, preserve_clipboard: 
                     _set_clipboard_text(prev)
             threading.Thread(target=_restore, args=(old_text,), daemon=True).start()
         return True
+
+
+def _unicode_events(ch: str) -> list[INPUT]:
+    if ch == "\n" or ch == "\r":
+        vk, ext = VK_MAP["enter"]
+        return [_key_event(vk, ext, False), _key_event(vk, ext, True)]
+    if ch == "\t":
+        vk, ext = VK_MAP["tab"]
+        return [_key_event(vk, ext, False), _key_event(vk, ext, True)]
+    raw = ch.encode("utf-16-le")
+    events: list[INPUT] = []
+    for i in range(0, len(raw), 2):
+        unit = raw[i] | (raw[i + 1] << 8)
+        events.append(
+            INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0),
+            )
+        )
+        events.append(
+            INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time=0, dwExtraInfo=0),
+            )
+        )
+    return events
+
+
+def type_unicode_direct(text: str = "", backspaces: int = 0, enter: bool = False) -> bool:
+    """Inject backspaces and Unicode characters directly via SendInput without touching clipboard."""
+    bs = max(0, min(int(backspaces), 64))
+    clean = text.replace("\r\n", "\n")[:512] if text else ""
+    if bs == 0 and not clean and not enter:
+        return False
+    seq: list[INPUT] = []
+    if bs > 0:
+        vk_bs, ext_bs = VK_MAP["backspace"]
+        for _ in range(bs):
+            seq.append(_key_event(vk_bs, ext_bs, False))
+            seq.append(_key_event(vk_bs, ext_bs, True))
+    for ch in clean:
+        seq.extend(_unicode_events(ch))
+    if enter:
+        vk_ret, ext_ret = VK_MAP["enter"]
+        seq.append(_key_event(vk_ret, ext_ret, False))
+        seq.append(_key_event(vk_ret, ext_ret, True))
+    chunk_size = 64
+    for start in range(0, len(seq), chunk_size):
+        _send_inputs(seq[start : start + chunk_size])
+        if start + chunk_size < len(seq):
+            time.sleep(0.005)
+    return True
 
 
 def _with_com(fn):

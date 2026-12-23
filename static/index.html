@@ -11,7 +11,7 @@
   <title>PC Remote LAN</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/styles.css?v=1">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
 </head>
 <body>
   <section id="login-view" class="login-screen" hidden>
@@ -112,8 +112,8 @@
       </div>
 
       <div id="panel-input" role="tabpanel" aria-labelledby="tab-input" hidden="until-found">
-        <div class="panel-pad stack">
-          <section class="card trackpad-card">
+        <div class="panel-pad input-stack">
+          <section class="card compact-card trackpad-card">
             <div class="row-between">
               <span class="section-title">触控板</span>
               <div class="inline-controls">
@@ -124,59 +124,84 @@
             <div id="trackpad" class="trackpad" aria-label="无线触控板，单指移动与点击，双指滚动与右键">
               <span class="trackpad-hint">单指移动 / 轻点左键 / 双指滚动或轻点右键</span>
             </div>
-            <div class="grid-3">
-              <button type="button" id="btn-left-click" class="btn secondary">左键</button>
-              <button type="button" id="btn-drag-lock" class="btn secondary" aria-pressed="false">拖拽锁</button>
-              <button type="button" id="btn-right-click" class="btn secondary">右键</button>
+            <div class="grid-3 compact-grid">
+              <button type="button" id="btn-left-click" class="btn secondary compact-btn">左键</button>
+              <button type="button" id="btn-drag-lock" class="btn secondary compact-btn" aria-pressed="false">拖拽锁</button>
+              <button type="button" id="btn-right-click" class="btn secondary compact-btn">右键</button>
             </div>
           </section>
 
-          <section class="card">
-            <h2 class="section-title">文本输入（支持中文与 Emoji）</h2>
-            <div class="text-send-row">
-              <label for="remote-text" class="sr-only">要发送到电脑的文本</label>
-              <input id="remote-text" type="text" placeholder="输入文字发送到电脑当前光标处">
+          <section class="card compact-card text-io-card">
+            <div class="text-io-group">
+              <div class="row-between">
+                <label for="remote-text" class="section-title">全量文本输入</label>
+                <label class="checkbox-label compact-check">
+                  <input id="preserve-clip" type="checkbox" checked>
+                  <span>保留剪贴板</span>
+                </label>
+              </div>
+              <div class="batch-input-row">
+                <input id="remote-text" type="text" enterkeyhint="send" placeholder="输入整段文字后发送，支持中文与 Emoji">
+                <button type="button" id="send-text-btn" class="btn secondary compact-btn">发送</button>
+                <button type="button" id="send-text-enter-btn" class="btn primary compact-btn">发+回车</button>
+              </div>
             </div>
-            <div class="row-between wrap-row">
-              <label class="checkbox-label">
-                <input id="preserve-clip" type="checkbox" checked>
-                <span>保留原剪贴板</span>
-              </label>
-              <div class="btn-group">
-                <button type="button" id="send-text-btn" class="btn secondary">发送</button>
-                <button type="button" id="send-text-enter-btn" class="btn primary">发送并回车</button>
+
+            <div class="io-divider" aria-hidden="true"></div>
+
+            <div class="text-io-group">
+              <div class="row-between">
+                <label for="live-text" class="section-title">实时输入</label>
+                <div class="inline-controls">
+                  <span id="live-status" class="live-badge" role="status" aria-live="polite">英文直出 · 中文选字上屏</span>
+                  <button type="button" id="live-clear-btn" class="btn ghost tiny-btn" title="仅清空手机框内预览，不删除电脑文字">清框</button>
+                </div>
+              </div>
+              <div id="live-input-wrap" class="live-input-wrap is-empty">
+                <input
+                  id="live-text"
+                  type="text"
+                  inputmode="text"
+                  enterkeyhint="enter"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  aria-describedby="live-status"
+                >
+                <span class="live-placeholder" aria-hidden="true">点此拉起键盘，英文逐字出，中文选字即同步</span>
               </div>
             </div>
           </section>
 
-          <section class="card">
+          <section class="card compact-card keys-card">
             <h2 class="section-title">常用按键与组合键</h2>
-            <div class="grid-4">
-              <button type="button" class="btn secondary" data-key="esc">Esc</button>
-              <button type="button" class="btn secondary" data-key="tab">Tab</button>
-              <button type="button" class="btn secondary" data-key="backspace">退格</button>
-              <button type="button" class="btn secondary" data-key="enter">回车</button>
+            <div class="grid-4 compact-grid">
+              <button type="button" class="btn secondary compact-btn" data-key="esc">Esc</button>
+              <button type="button" class="btn secondary compact-btn" data-key="tab">Tab</button>
+              <button type="button" class="btn secondary compact-btn" data-key="backspace">退格</button>
+              <button type="button" class="btn secondary compact-btn" data-key="enter">回车</button>
             </div>
             <div class="dpad-grid">
               <span></span>
-              <button type="button" class="btn secondary" data-key="up" aria-label="上方向键">▲</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="up" aria-label="上方向键">▲</button>
               <span></span>
-              <button type="button" class="btn secondary" data-key="left" aria-label="左方向键">◀</button>
-              <button type="button" class="btn secondary" data-key="space">空格</button>
-              <button type="button" class="btn secondary" data-key="right" aria-label="右方向键">▶</button>
-              <button type="button" class="btn secondary" data-key="pageup">PgUp</button>
-              <button type="button" class="btn secondary" data-key="down" aria-label="下方向键">▼</button>
-              <button type="button" class="btn secondary" data-key="pagedown">PgDn</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="left" aria-label="左方向键">◀</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="space">空格</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="right" aria-label="右方向键">▶</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="pageup">PgUp</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="down" aria-label="下方向键">▼</button>
+              <button type="button" class="btn secondary dpad-btn" data-key="pagedown">PgDn</button>
             </div>
-            <div class="grid-4">
-              <button type="button" class="btn secondary" data-hotkey="ctrl,c">复制</button>
-              <button type="button" class="btn secondary" data-hotkey="ctrl,v">粘贴</button>
-              <button type="button" class="btn secondary" data-hotkey="ctrl,z">撤销</button>
-              <button type="button" class="btn secondary" data-hotkey="ctrl,w">关标签</button>
-              <button type="button" class="btn secondary" data-hotkey="alt,tab">切窗口</button>
-              <button type="button" class="btn secondary" data-hotkey="win,d">回桌面</button>
-              <button type="button" class="btn secondary" data-hotkey="ctrl,shift,esc">任务Mgr</button>
-              <button type="button" class="btn secondary" data-hotkey="alt,f4">Alt+F4</button>
+            <div class="grid-4 compact-grid">
+              <button type="button" class="btn secondary compact-btn" data-hotkey="ctrl,c">复制</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="ctrl,v">粘贴</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="ctrl,z">撤销</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="ctrl,w" data-confirm-text="确认关闭">关标签</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="alt,tab">切窗口</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="win,d">回桌面</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="ctrl,shift,esc">任务Mgr</button>
+              <button type="button" class="btn secondary compact-btn" data-hotkey="alt,f4" data-confirm-text="确认关闭">Alt+F4</button>
             </div>
           </section>
         </div>
@@ -252,13 +277,13 @@
           </section>
 
           <section class="card">
-            <h2 class="section-title">电源控制（双重确认）</h2>
+            <h2 class="section-title">电源控制（二次点击确认）</h2>
             <div class="grid-3">
-              <button type="button" class="btn secondary" data-power="lock" data-label="锁定电脑屏幕">锁屏</button>
-              <button type="button" class="btn secondary" data-power="monitor_off" data-label="关闭显示器">息屏</button>
-              <button type="button" class="btn secondary" data-power="sleep" data-label="让电脑进入睡眠">睡眠</button>
-              <button type="button" class="btn danger-outline" data-power="restart" data-label="10 秒后重启电脑">重启</button>
-              <button type="button" class="btn danger-outline" data-power="shutdown" data-label="10 秒后关闭电脑">关机</button>
+              <button type="button" class="btn secondary" data-power="lock" data-confirm-text="确认锁屏">锁屏</button>
+              <button type="button" class="btn secondary" data-power="monitor_off" data-confirm-text="确认息屏">息屏</button>
+              <button type="button" class="btn secondary" data-power="sleep" data-confirm-text="确认睡眠">睡眠</button>
+              <button type="button" class="btn danger-outline" data-power="restart" data-confirm-text="确认重启">重启</button>
+              <button type="button" class="btn danger-outline" data-power="shutdown" data-confirm-text="确认关机">关机</button>
               <button type="button" class="btn secondary" id="abort-shutdown-btn">取消关机</button>
             </div>
           </section>
@@ -333,15 +358,6 @@
     </nav>
   </div>
 
-  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
-    <h1 id="confirm-title" class="dialog-title">确认操作</h1>
-    <p id="confirm-desc" class="muted"></p>
-    <form method="dialog" class="dialog-actions">
-      <button type="submit" value="cancel" class="btn secondary" autofocus>取消</button>
-      <button type="submit" value="confirm" id="confirm-ok-btn" class="btn danger">确认执行</button>
-    </form>
-  </dialog>
-
   <dialog id="token-dialog" closedby="any" aria-labelledby="token-dialog-title">
     <h1 id="token-dialog-title" class="dialog-title">重新验证访问令牌</h1>
     <p class="muted small-text">当前已连接，如需切换令牌或重新验证可在此输入。</p>
@@ -368,6 +384,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="/static/app.js?v=1"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

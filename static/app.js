@@ -21,7 +21,6 @@
     currentPath: "",
     parentPath: "",
     roots: [],
-    pendingConfirm: null,
     volTimer: null,
     toastTimer: null,
   };
@@ -86,39 +85,37 @@
     });
   }
 
-  const confirmDialog = $("confirm-dialog");
-  confirmDialog.addEventListener("close", () => {
-    const val = confirmDialog.returnValue;
-    confirmDialog.returnValue = "";
-    const cb = state.pendingConfirm;
-    state.pendingConfirm = null;
-    if (val === "confirm" && typeof cb === "function") cb();
-  });
+  // Inline two-tap red confirmation for close, Alt+F4, power, process kill, and logout actions
+  let armedConfirm = null;
 
-  function askConfirm(title, desc, okText, onConfirm) {
-    $("confirm-title").textContent = title;
-    $("confirm-desc").textContent = desc;
-    $("confirm-ok-btn").textContent = okText || "确认执行";
-    state.pendingConfirm = onConfirm;
-    confirmDialog.showModal();
+  function clearArmedConfirm() {
+    if (!armedConfirm) return;
+    const { btn, timer, origNodes, origAriaLabel } = armedConfirm;
+    clearTimeout(timer);
+    btn.classList.remove("arm-confirm");
+    btn.replaceChildren(...origNodes);
+    if (origAriaLabel === null) btn.removeAttribute("aria-label");
+    else btn.setAttribute("aria-label", origAriaLabel);
+    armedConfirm = null;
   }
 
-  function askDoubleConfirm(actionLabel, onFinalConfirm) {
-    askConfirm(
-      "电源操作（第 1/2 次确认）",
-      `你即将执行：${actionLabel}。确定要继续吗？`,
-      "继续下一步",
-      () => {
-        setTimeout(() => {
-          askConfirm(
-            "电源操作（第 2/2 次最终确认）",
-            `再次确认：点下按钮后将立即执行「${actionLabel}」。`,
-            `最终确认：${actionLabel}`,
-            onFinalConfirm
-          );
-        }, 0);
-      }
-    );
+  function handleTwoTapConfirm(btn, confirmLabel, onConfirmed) {
+    if (armedConfirm && armedConfirm.btn === btn) {
+      if (Date.now() - armedConfirm.armedAt < 180) return;
+      clearArmedConfirm();
+      onConfirmed();
+      return;
+    }
+    clearArmedConfirm();
+    const origNodes = Array.from(btn.childNodes);
+    const origAriaLabel = btn.getAttribute("aria-label");
+    btn.classList.add("arm-confirm");
+    btn.textContent = confirmLabel;
+    btn.setAttribute("aria-label", `${confirmLabel}，再次点击执行`);
+    const timer = setTimeout(() => {
+      if (armedConfirm && armedConfirm.btn === btn) clearArmedConfirm();
+    }, 3500);
+    armedConfirm = { btn, timer, origNodes, origAriaLabel, armedAt: Date.now() };
   }
 
   const tokenDialog = $("token-dialog");
@@ -351,6 +348,7 @@
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   function activateTab(tab) {
+    clearArmedConfirm();
     const targetId = tab.dataset.panel;
     state.activePanel = targetId;
     for (const t of tabs) {
@@ -573,9 +571,230 @@
   }
   $("send-text-btn").addEventListener("click", () => sendRemoteText(false));
   $("send-text-enter-btn").addEventListener("click", () => sendRemoteText(true));
-  $("remote-text").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); sendRemoteText(true); }
+  let remoteTextLastCompEnd = null;
+  $("remote-text").addEventListener("compositionend", (e) => {
+    remoteTextLastCompEnd = e.timeStamp;
   });
+  $("remote-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (remoteTextLastCompEnd !== null && Math.abs(e.timeStamp - remoteTextLastCompEnd) < 50) return;
+      sendRemoteText(true);
+    }
+  });
+
+  // Real-time typing: instant English/symbols, Chinese synced upon candidate commit
+  const LIVE_SENTINEL = "\u200B";
+  const LIVE_MAX_CHARS = 36;
+  const LIVE_KEEP_CHARS = 18;
+  const liveInput = $("live-text");
+  const liveWrap = $("live-input-wrap");
+  const liveStatus = $("live-status");
+
+  let liveCommitted = "";
+  let liveComposing = false;
+  let liveLastCompEnd = null;
+  let liveSyncTimer = null;
+
+  function setLiveStatus(text, active = false) {
+    liveStatus.textContent = text;
+    liveStatus.classList.toggle("active", active);
+  }
+
+  function updateLiveEmptyUI() {
+    const rawNoSentinel = liveInput.value.replace(/\u200B/g, "");
+    const empty = !liveComposing && rawNoSentinel.length === 0;
+    liveWrap.classList.toggle("is-empty", empty);
+  }
+
+  function sendLiveEdit(backspaces, text, enter = false) {
+    if (backspaces <= 0 && !text && !enter) return;
+    const payload = { type: "live_edit", backspaces, text, enter };
+    if (!wsSend(payload)) {
+      api("/api/action", { method: "POST", body: JSON.stringify(payload) }).catch((err) => showToast(err.message));
+    }
+  }
+
+  function snapLiveCaretToEnd() {
+    if (liveComposing) return;
+    const len = liveInput.value.length;
+    try {
+      if (liveInput.selectionStart !== len || liveInput.selectionEnd !== len) {
+        liveInput.setSelectionRange(len, len);
+      }
+    } catch {}
+  }
+
+  function resetLiveLocalBox(keepFocus = false) {
+    liveCommitted = "";
+    liveComposing = false;
+    liveInput.value = (document.activeElement === liveInput || keepFocus) ? LIVE_SENTINEL : "";
+    updateLiveEmptyUI();
+    if (keepFocus) {
+      liveInput.focus();
+      snapLiveCaretToEnd();
+      requestAnimationFrame(snapLiveCaretToEnd);
+      setLiveStatus("已清空预览 · 实时同步中", true);
+    } else {
+      setLiveStatus("英文直出 · 中文选字上屏", false);
+    }
+  }
+
+  function syncLiveInput(fromCompositionEnd = false) {
+    if (liveComposing) {
+      updateLiveEmptyUI();
+      return;
+    }
+    const raw = liveInput.value;
+    const hasSentinel = raw.includes(LIVE_SENTINEL);
+    const current = raw.replace(/\u200B/g, "");
+
+    if (!hasSentinel && current === "" && liveCommitted === "") {
+      if (!fromCompositionEnd) {
+        sendLiveEdit(1, "", false);
+        setLiveStatus("已退格", true);
+      }
+      if (document.activeElement === liveInput) {
+        liveInput.value = LIVE_SENTINEL;
+        snapLiveCaretToEnd();
+      }
+      updateLiveEmptyUI();
+      return;
+    }
+
+    if (current !== liveCommitted) {
+      const oldChars = Array.from(liveCommitted);
+      const newChars = Array.from(current);
+      let prefix = 0;
+      const limit = Math.min(oldChars.length, newChars.length);
+      while (prefix < limit && oldChars[prefix] === newChars[prefix]) {
+        prefix += 1;
+      }
+      const backspaces = oldChars.length - prefix;
+      const inserted = newChars.slice(prefix).join("");
+      liveCommitted = current;
+      sendLiveEdit(backspaces, inserted, false);
+
+      if (newChars.length > LIVE_MAX_CHARS) {
+        const trimmed = newChars.slice(-LIVE_KEEP_CHARS).join("");
+        liveCommitted = trimmed;
+        liveInput.value = LIVE_SENTINEL + trimmed;
+        snapLiveCaretToEnd();
+      } else if (!raw.startsWith(LIVE_SENTINEL) && document.activeElement === liveInput) {
+        liveInput.value = LIVE_SENTINEL + current;
+        snapLiveCaretToEnd();
+      }
+
+      if (inserted) {
+        setLiveStatus("已同步", true);
+      } else if (backspaces > 0) {
+        setLiveStatus("已退格", true);
+      }
+      clearTimeout(liveSyncTimer);
+      liveSyncTimer = setTimeout(() => {
+        if (document.activeElement === liveInput && !liveComposing) {
+          setLiveStatus("实时同步中", true);
+        }
+      }, 900);
+    } else if (!raw.startsWith(LIVE_SENTINEL) && document.activeElement === liveInput) {
+      liveInput.value = LIVE_SENTINEL + current;
+      snapLiveCaretToEnd();
+    }
+
+    updateLiveEmptyUI();
+  }
+
+  liveInput.addEventListener("focus", () => {
+    if (!liveInput.value.startsWith(LIVE_SENTINEL)) {
+      liveInput.value = LIVE_SENTINEL + liveCommitted;
+    }
+    snapLiveCaretToEnd();
+    requestAnimationFrame(snapLiveCaretToEnd);
+    updateLiveEmptyUI();
+    setLiveStatus("实时同步中", true);
+  });
+
+  liveInput.addEventListener("blur", () => {
+    if (liveComposing) {
+      liveComposing = false;
+      syncLiveInput(true);
+    }
+    if (liveCommitted === "") {
+      liveInput.value = "";
+    }
+    updateLiveEmptyUI();
+    setLiveStatus("英文直出 · 中文选字上屏", false);
+  });
+
+  liveInput.addEventListener("compositionstart", () => {
+    liveComposing = true;
+    updateLiveEmptyUI();
+    setLiveStatus("选字中...", true);
+  });
+
+  liveInput.addEventListener("compositionend", (e) => {
+    liveComposing = false;
+    liveLastCompEnd = e.timeStamp;
+    syncLiveInput(true);
+    queueMicrotask(() => syncLiveInput(true));
+  });
+
+  liveInput.addEventListener("beforeinput", (e) => {
+    if (liveComposing || e.isComposing) return;
+    if (
+      e.inputType === "deleteContentBackward" &&
+      liveInput.selectionStart === 0 &&
+      liveInput.selectionEnd === 0 &&
+      liveInput.value.startsWith(LIVE_SENTINEL)
+    ) {
+      e.preventDefault();
+      sendLiveEdit(1, "", false);
+      snapLiveCaretToEnd();
+      setLiveStatus("已退格", true);
+    }
+  });
+
+  liveInput.addEventListener("input", (e) => {
+    if (liveComposing || e.isComposing) {
+      updateLiveEmptyUI();
+      return;
+    }
+    syncLiveInput(false);
+  });
+
+  liveInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (liveComposing || e.isComposing || e.keyCode === 229) return;
+      if (liveLastCompEnd !== null && Math.abs(e.timeStamp - liveLastCompEnd) < 50) return;
+      syncLiveInput(false);
+      sendLiveEdit(0, "", true);
+      liveCommitted = "";
+      liveInput.value = LIVE_SENTINEL;
+      snapLiveCaretToEnd();
+      updateLiveEmptyUI();
+      setLiveStatus("已发送回车", true);
+      return;
+    }
+    if (e.key === "Tab" && !liveComposing && !e.isComposing) {
+      e.preventDefault();
+      syncLiveInput(false);
+      sendKey("tab", 1);
+      setLiveStatus("已发送 Tab", true);
+      return;
+    }
+    if (e.key === "Backspace" && !liveComposing && !e.isComposing) {
+      if (liveInput.selectionStart === 0 && liveInput.selectionEnd === 0 && liveInput.value.startsWith(LIVE_SENTINEL)) {
+        e.preventDefault();
+        sendLiveEdit(1, "", false);
+        snapLiveCaretToEnd();
+        setLiveStatus("已退格", true);
+      }
+    }
+  });
+
+  $("live-clear-btn").addEventListener("click", () => resetLiveLocalBox(true));
 
   function renderMonitors(monitors) {
     const sel = $("monitor-select");
@@ -790,6 +1009,7 @@
   }
 
   async function loadProcesses() {
+    clearArmedConfirm();
     const q = encodeURIComponent($("proc-search").value.trim());
     const sort = encodeURIComponent($("proc-sort").value);
     try {
@@ -816,7 +1036,7 @@
         killBtn.textContent = p.protected ? "受保护" : "结束";
         killBtn.disabled = Boolean(p.protected);
         killBtn.addEventListener("click", () => {
-          askConfirm("结束进程", `确定要强制结束 ${p.name} (PID ${p.pid}) 吗？`, "结束进程", async () => {
+          handleTwoTapConfirm(killBtn, "确认结束", async () => {
             try {
               await api(`/api/processes/${p.pid}/kill`, { method: "POST" });
               showToast(`已结束 ${p.name}`);
@@ -937,10 +1157,26 @@
   });
 
   document.addEventListener("click", async (e) => {
+    if (armedConfirm) {
+      const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+      if (!path.includes(armedConfirm.btn) && !armedConfirm.btn.contains(e.target)) {
+        clearArmedConfirm();
+      }
+    }
     const keyBtn = e.target.closest("[data-key]");
     if (keyBtn) { sendKey(keyBtn.dataset.key, Number(keyBtn.dataset.count || 1)); return; }
     const hkBtn = e.target.closest("[data-hotkey]");
-    if (hkBtn) { sendHotkey(hkBtn.dataset.hotkey.split(",")); return; }
+    if (hkBtn) {
+      const keys = hkBtn.dataset.hotkey.split(",");
+      if (hkBtn.dataset.confirmText) {
+        handleTwoTapConfirm(hkBtn, hkBtn.dataset.confirmText, () => {
+          sendHotkey(keys);
+        });
+      } else {
+        sendHotkey(keys);
+      }
+      return;
+    }
     const volBtn = e.target.closest("[data-vol-step]");
     if (volBtn) {
       const cur = Number($("master-vol-slider").value || 0);
@@ -955,8 +1191,8 @@
     const pwrBtn = e.target.closest("[data-power]");
     if (pwrBtn) {
       const act = pwrBtn.dataset.power;
-      const lbl = pwrBtn.dataset.label || act;
-      askDoubleConfirm(lbl, async () => {
+      const confirmText = pwrBtn.dataset.confirmText || "确认执行";
+      handleTwoTapConfirm(pwrBtn, confirmText, async () => {
         try {
           const r = await api("/api/power", { method: "POST", body: JSON.stringify({ action: act }) });
           showToast(r.message || "指令已发送");
@@ -996,8 +1232,9 @@
     }
   });
 
-  $("top-lock-btn").addEventListener("click", () => {
-    askDoubleConfirm("锁定电脑屏幕", async () => {
+  $("top-lock-btn").addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    handleTwoTapConfirm(btn, "确认锁屏", async () => {
       try {
         await api("/api/power", { method: "POST", body: JSON.stringify({ action: "lock" }) });
         showToast("已锁屏");
@@ -1007,10 +1244,16 @@
     });
   });
 
-  $("top-token-btn").addEventListener("click", () => tokenDialog.showModal());
-  $("top-logout-btn").addEventListener("click", async () => {
-    await api("/api/logout", { method: "POST" }).catch(() => {});
-    showLogin();
+  $("top-token-btn").addEventListener("click", () => {
+    clearArmedConfirm();
+    tokenDialog.showModal();
+  });
+  $("top-logout-btn").addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    handleTwoTapConfirm(btn, "确认退出", async () => {
+      await api("/api/logout", { method: "POST" }).catch(() => {});
+      showLogin();
+    });
   });
 
   async function doLogin(token) {

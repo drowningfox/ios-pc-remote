@@ -217,6 +217,17 @@ img {
   width: 20px;
   height: 20px;
   fill: currentColor;
+  pointer-events: none;
+}
+
+.icon-btn.arm-confirm {
+  background: var(--danger);
+  color: #ffffff;
+  padding-inline: 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
 .panels {
@@ -341,6 +352,13 @@ button {
 .btn.danger-outline {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   color: #fca5a5;
+}
+
+.btn.arm-confirm {
+  background: var(--danger);
+  color: #ffffff;
+  border-color: #f87171;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
 .btn.ghost {
@@ -500,16 +518,56 @@ input[type="range"] {
   font-size: 0.86rem;
 }
 
-/* Trackpad */
+/* Trackpad & Compact Input Panel */
+.input-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.compact-card {
+  padding: 0.65rem 0.75rem;
+  gap: 0.5rem;
+}
+
+.compact-grid {
+  gap: 0.38rem;
+}
+
+.compact-btn {
+  min-block-size: 40px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.84rem;
+  border-radius: 10px;
+}
+
+.tiny-btn {
+  min-block-size: 32px;
+  min-inline-size: 40px;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.78rem;
+}
+
+.compact-check {
+  min-block-size: 28px;
+  font-size: 0.78rem;
+  gap: 0.35rem;
+}
+
+.compact-check input {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
 .trackpad {
   position: relative;
-  min-block-size: clamp(220px, 38dvh, 360px);
-  border-radius: 14px;
+  min-block-size: clamp(160px, 26dvh, 250px);
+  border-radius: 12px;
   border: 1px dashed #3b4760;
   background: radial-gradient(circle at 50% 45%, #1d2636, #0e131b);
   display: grid;
   place-items: center;
-  padding: 1rem;
+  padding: 0.75rem;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -521,15 +579,96 @@ input[type="range"] {
 
 .trackpad-hint {
   color: #64748b;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   text-align: center;
   pointer-events: none;
+}
+
+.text-io-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.io-divider {
+  border-block-start: 1px solid var(--border);
+  margin-block: 0.1rem;
+}
+
+.batch-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.batch-input-row input[type="text"] {
+  min-inline-size: 0;
+  flex: 1;
+  min-block-size: 42px;
+  padding: 0.4rem 0.65rem;
+  font-size: max(1rem, 1em);
+}
+
+.batch-input-row .btn {
+  flex: none;
+  white-space: nowrap;
+  padding-inline: 0.6rem;
+}
+
+.live-badge {
+  font-size: 0.74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.live-badge.active {
+  color: var(--accent);
+}
+
+.live-input-wrap {
+  position: relative;
+}
+
+.live-input-wrap input[type="text"] {
+  min-block-size: 44px;
+  padding: 0.45rem 0.7rem;
+  font-size: max(1rem, 1em);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.live-input-wrap input[type="text"]:focus-visible,
+.live-input-wrap input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.live-placeholder {
+  position: absolute;
+  inset: 0 0.7rem;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.86rem;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.live-input-wrap:not(.is-empty) .live-placeholder {
+  display: none;
 }
 
 .dpad-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.45rem;
+}
+
+.dpad-btn {
+  min-block-size: 48px;
+  font-size: 1rem;
 }
 
 .text-send-row {
