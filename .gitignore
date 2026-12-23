@@ -1,0 +1,9 @@
+# Local runtime state & secrets (never commit)
+.venv/
+__pycache__/
+*.py[cod]
+config.json
+access-token.txt
+login-qr.png
+logs/
+PROJECT_PROGRESS.md

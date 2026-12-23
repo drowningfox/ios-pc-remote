@@ -1,0 +1,9 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+psutil>=6.0
+pycaw>=20240210
+comtypes>=1.4
+mss>=9.0
+pillow>=10.4
+python-multipart>=0.0.12
+qrcode>=7.4

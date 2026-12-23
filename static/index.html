@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0c0f14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="PC Remote">
+  <title>PC Remote LAN</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="stylesheet" href="/static/styles.css?v=1">
+</head>
+<body>
+  <section id="login-view" class="login-screen" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>PC Remote</h1>
+      </div>
+      <p class="muted">输入电脑端生成的访问令牌以解锁控制面板。</p>
+      <form id="login-form" class="login-form">
+        <label for="token-input" class="sr-only">访问令牌</label>
+        <input id="token-input" type="password" autocomplete="current-password" placeholder="粘贴访问令牌" required>
+        <button id="login-btn" type="submit" class="btn primary wide">连接电脑</button>
+      </form>
+      <p id="login-error" class="error-text" role="alert"></p>
+    </div>
+  </section>
+
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span id="conn-dot" class="status-dot offline" aria-hidden="true"></span>
+        <span id="host-label" class="host-label">PC</span>
+        <span id="conn-text" class="conn-text">连接中</span>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="top-lock-btn" class="icon-btn" aria-label="锁屏">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg>
+        </button>
+        <button type="button" id="top-token-btn" class="icon-btn" aria-label="切换或重新输入令牌">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.65 10A5.99 5.99 0 0 0 7 6a6 6 0 1 0 5.65 8H17v4h4v-4h2v-4H12.65zM7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
+        </button>
+        <button type="button" id="top-logout-btn" class="icon-btn" aria-label="退出登录">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v-2H5V6h5V4zm5.5 4.5-1.4 1.4L16.2 12H9v2h7.2l-2.1 2.1 1.4 1.4L20 13l-4.5-4.5z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="panels">
+      <div id="panel-media" role="tabpanel" aria-labelledby="tab-media" tabindex="0">
+        <div class="panel-pad stack">
+          <section class="card">
+            <h2 class="section-title">播放控制</h2>
+            <div class="transport-row">
+              <button type="button" class="ctrl-btn" data-key="media_prev" aria-label="上一首">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z"/></svg>
+                <span>上一首</span>
+              </button>
+              <button type="button" class="ctrl-btn accent large" data-key="media_play_pause" aria-label="播放或暂停">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5l9 7-9 7V5zm10 0h2v14h-2V5zm3 0h2v14h-2V5z"/></svg>
+                <span>播放/暂停</span>
+              </button>
+              <button type="button" class="ctrl-btn" data-key="media_next" aria-label="下一首">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z"/></svg>
+                <span>下一首</span>
+              </button>
+            </div>
+            <div class="grid-4">
+              <button type="button" class="btn secondary" data-key="left" data-count="3">快退3x</button>
+              <button type="button" class="btn secondary" data-key="left">后退</button>
+              <button type="button" class="btn secondary" data-key="right">前进</button>
+              <button type="button" class="btn secondary" data-key="right" data-count="3">快进3x</button>
+            </div>
+            <div class="grid-3">
+              <button type="button" class="btn secondary" data-key="media_stop">停止</button>
+              <button type="button" class="btn secondary" data-key="space">空格播停</button>
+              <button type="button" class="btn secondary" data-key="f11">全屏 F11</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row-between">
+              <h2 class="section-title">系统主音量</h2>
+              <span id="master-vol-val" class="mono-badge">--</span>
+            </div>
+            <div class="vol-row">
+              <button type="button" id="master-mute-btn" class="btn secondary icon-text" aria-label="静音切换">静音</button>
+              <input id="master-vol-slider" type="range" min="0" max="100" value="50" aria-label="系统主音量">
+            </div>
+            <div class="grid-4">
+              <button type="button" class="btn secondary" data-vol-step="-10">-10</button>
+              <button type="button" class="btn secondary" data-vol-step="-2">-2</button>
+              <button type="button" class="btn secondary" data-vol-step="2">+2</button>
+              <button type="button" class="btn secondary" data-vol-step="10">+10</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row-between">
+              <h2 class="section-title">应用独立音量</h2>
+              <button type="button" id="refresh-audio-btn" class="btn ghost small">刷新</button>
+            </div>
+            <div id="app-audio-list" class="stack-sm">
+              <p class="muted small-text">暂无正在发声的程序</p>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div id="panel-input" role="tabpanel" aria-labelledby="tab-input" hidden="until-found">
+        <div class="panel-pad stack">
+          <section class="card trackpad-card">
+            <div class="row-between">
+              <span class="section-title">触控板</span>
+              <div class="inline-controls">
+                <label for="sens-slider" class="muted tiny-text">灵敏度</label>
+                <input id="sens-slider" type="range" min="0.8" max="4.0" step="0.2" value="1.8" class="mini-range">
+              </div>
+            </div>
+            <div id="trackpad" class="trackpad" aria-label="无线触控板，单指移动与点击，双指滚动与右键">
+              <span class="trackpad-hint">单指移动 / 轻点左键 / 双指滚动或轻点右键</span>
+            </div>
+            <div class="grid-3">
+              <button type="button" id="btn-left-click" class="btn secondary">左键</button>
+              <button type="button" id="btn-drag-lock" class="btn secondary" aria-pressed="false">拖拽锁</button>
+              <button type="button" id="btn-right-click" class="btn secondary">右键</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2 class="section-title">文本输入（支持中文与 Emoji）</h2>
+            <div class="text-send-row">
+              <label for="remote-text" class="sr-only">要发送到电脑的文本</label>
+              <input id="remote-text" type="text" placeholder="输入文字发送到电脑当前光标处">
+            </div>
+            <div class="row-between wrap-row">
+              <label class="checkbox-label">
+                <input id="preserve-clip" type="checkbox" checked>
+                <span>保留原剪贴板</span>
+              </label>
+              <div class="btn-group">
+                <button type="button" id="send-text-btn" class="btn secondary">发送</button>
+                <button type="button" id="send-text-enter-btn" class="btn primary">发送并回车</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2 class="section-title">常用按键与组合键</h2>
+            <div class="grid-4">
+              <button type="button" class="btn secondary" data-key="esc">Esc</button>
+              <button type="button" class="btn secondary" data-key="tab">Tab</button>
+              <button type="button" class="btn secondary" data-key="backspace">退格</button>
+              <button type="button" class="btn secondary" data-key="enter">回车</button>
+            </div>
+            <div class="dpad-grid">
+              <span></span>
+              <button type="button" class="btn secondary" data-key="up" aria-label="上方向键">▲</button>
+              <span></span>
+              <button type="button" class="btn secondary" data-key="left" aria-label="左方向键">◀</button>
+              <button type="button" class="btn secondary" data-key="space">空格</button>
+              <button type="button" class="btn secondary" data-key="right" aria-label="右方向键">▶</button>
+              <button type="button" class="btn secondary" data-key="pageup">PgUp</button>
+              <button type="button" class="btn secondary" data-key="down" aria-label="下方向键">▼</button>
+              <button type="button" class="btn secondary" data-key="pagedown">PgDn</button>
+            </div>
+            <div class="grid-4">
+              <button type="button" class="btn secondary" data-hotkey="ctrl,c">复制</button>
+              <button type="button" class="btn secondary" data-hotkey="ctrl,v">粘贴</button>
+              <button type="button" class="btn secondary" data-hotkey="ctrl,z">撤销</button>
+              <button type="button" class="btn secondary" data-hotkey="ctrl,w">关标签</button>
+              <button type="button" class="btn secondary" data-hotkey="alt,tab">切窗口</button>
+              <button type="button" class="btn secondary" data-hotkey="win,d">回桌面</button>
+              <button type="button" class="btn secondary" data-hotkey="ctrl,shift,esc">任务Mgr</button>
+              <button type="button" class="btn secondary" data-hotkey="alt,f4">Alt+F4</button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div id="panel-screen" role="tabpanel" aria-labelledby="tab-screen" hidden="until-found">
+        <div class="panel-pad stack">
+          <section class="card">
+            <div class="row-between wrap-row">
+              <h2 class="section-title">屏幕预览</h2>
+              <div class="inline-controls">
+                <label for="monitor-select" class="sr-only">选择显示器</label>
+                <select id="monitor-select" class="select-input"></select>
+              </div>
+            </div>
+            <div class="grid-3">
+              <button type="button" id="screen-once-btn" class="btn secondary">抓一帧</button>
+              <button type="button" id="screen-live-btn" class="btn primary" aria-pressed="false">开始实时</button>
+              <button type="button" id="screen-rclick-btn" class="btn secondary" aria-pressed="false">点击:左键</button>
+            </div>
+            <div class="grid-2">
+              <button type="button" id="screen-copy-btn" class="btn secondary" disabled>复制图片</button>
+              <a id="screen-download-btn" class="btn secondary disabled-link" aria-disabled="true">下载图片</a>
+            </div>
+            <div class="row-between">
+              <label for="screen-fps" class="muted tiny-text">帧率 <span id="screen-fps-val">2</span> fps</label>
+              <input id="screen-fps" type="range" min="1" max="5" step="1" value="2" class="mini-range">
+              <label for="screen-q" class="muted tiny-text">画质 <span id="screen-q-val">55</span></label>
+              <input id="screen-q" type="range" min="30" max="80" step="5" value="55" class="mini-range">
+            </div>
+            <div id="screen-stage" class="screen-stage">
+              <img id="screen-img" alt="电脑屏幕实时预览" hidden>
+              <p id="screen-placeholder" class="muted">点击“抓一帧”或“开始实时”查看电脑画面，轻点画面可直接点击电脑对应位置。</p>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div id="panel-system" role="tabpanel" aria-labelledby="tab-system" hidden="until-found">
+        <div class="panel-pad stack">
+          <section class="card">
+            <div class="row-between">
+              <h2 class="section-title">资源监控</h2>
+              <span id="uptime-label" class="muted tiny-text">运行 -- 小时</span>
+            </div>
+            <div class="metric-grid">
+              <div class="metric-box">
+                <span class="muted tiny-text">CPU</span>
+                <strong id="m-cpu" class="metric-val">--%</strong>
+                <progress id="p-cpu" max="100" value="0"></progress>
+              </div>
+              <div class="metric-box">
+                <span class="muted tiny-text">内存</span>
+                <strong id="m-ram" class="metric-val">--%</strong>
+                <progress id="p-ram" max="100" value="0"></progress>
+                <span id="m-ram-sub" class="muted tiny-text">-- / -- GB</span>
+              </div>
+              <div class="metric-box">
+                <span class="muted tiny-text">网络上传</span>
+                <strong id="m-up" class="metric-val">--</strong>
+              </div>
+              <div class="metric-box">
+                <span class="muted tiny-text">网络下载</span>
+                <strong id="m-down" class="metric-val">--</strong>
+              </div>
+            </div>
+            <div id="disk-list" class="stack-sm"></div>
+          </section>
+
+          <section class="card">
+            <h2 class="section-title">快捷启动</h2>
+            <div id="quick-apps" class="grid-3"></div>
+          </section>
+
+          <section class="card">
+            <h2 class="section-title">电源控制（双重确认）</h2>
+            <div class="grid-3">
+              <button type="button" class="btn secondary" data-power="lock" data-label="锁定电脑屏幕">锁屏</button>
+              <button type="button" class="btn secondary" data-power="monitor_off" data-label="关闭显示器">息屏</button>
+              <button type="button" class="btn secondary" data-power="sleep" data-label="让电脑进入睡眠">睡眠</button>
+              <button type="button" class="btn danger-outline" data-power="restart" data-label="10 秒后重启电脑">重启</button>
+              <button type="button" class="btn danger-outline" data-power="shutdown" data-label="10 秒后关闭电脑">关机</button>
+              <button type="button" class="btn secondary" id="abort-shutdown-btn">取消关机</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row-between">
+              <h2 class="section-title">任务管理器</h2>
+              <button type="button" id="refresh-proc-btn" class="btn ghost small">刷新</button>
+            </div>
+            <div class="proc-toolbar">
+              <label for="proc-search" class="sr-only">搜索进程</label>
+              <input id="proc-search" type="search" placeholder="搜索进程名或 PID">
+              <label for="proc-sort" class="sr-only">排序方式</label>
+              <select id="proc-sort" class="select-input">
+                <option value="mem">按内存</option>
+                <option value="cpu">按 CPU</option>
+                <option value="name">按名称</option>
+              </select>
+            </div>
+            <div id="proc-list" class="proc-list"></div>
+          </section>
+        </div>
+      </div>
+
+      <div id="panel-files" role="tabpanel" aria-labelledby="tab-files" hidden="until-found">
+        <div class="panel-pad stack">
+          <section class="card">
+            <div class="row-between wrap-row">
+              <h2 class="section-title">文件传输与浏览</h2>
+              <div class="btn-group">
+                <button type="button" id="file-mkdir-btn" class="btn secondary small">新建文件夹</button>
+                <label class="btn primary small file-upload-label">
+                  <span>上传文件</span>
+                  <input id="file-upload-input" type="file" hidden>
+                </label>
+              </div>
+            </div>
+            <div id="file-roots" class="roots-row"></div>
+            <div class="path-bar">
+              <button type="button" id="file-up-btn" class="btn secondary small" disabled>上级</button>
+              <code id="file-current-path" class="path-text">-</code>
+            </div>
+            <div id="file-list" class="file-list"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <nav class="tabbar" aria-label="功能分区">
+      <div class="tablist" role="tablist" aria-label="控制面板">
+        <button type="button" role="tab" id="tab-media" data-panel="panel-media" aria-selected="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l10-2v11h-2V6.4l-6 1.2V17a3 3 0 1 1-2-2.8V17zm8 0a3 3 0 1 1-2-2.8V17z"/></svg>
+          <span>媒体</span>
+        </button>
+        <button type="button" role="tab" id="tab-input" data-panel="panel-input" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm0 2v10h16V7H4zm3 2h2v2H7V9zm4 0h2v2h-2V9zm4 0h2v2h-2V9zm-8 4h10v2H7v-2z"/></svg>
+          <span>键鼠</span>
+        </button>
+        <button type="button" role="tab" id="tab-screen" data-panel="panel-screen" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7v2h3v2H8v-2h3v-2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v10h16V6H4z"/></svg>
+          <span>屏幕</span>
+        </button>
+        <button type="button" role="tab" id="tab-system" data-panel="panel-system" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16v2H4v-2zm1-3 4-5 3 3 5-7 2 1.5-6.7 9.4-3.1-3.1L6.6 17 5 15z"/></svg>
+          <span>系统</span>
+        </button>
+        <button type="button" role="tab" id="tab-files" data-panel="panel-files" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4 12 6h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6zm10 4H4v10h16V8z"/></svg>
+          <span>文件</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+    <h1 id="confirm-title" class="dialog-title">确认操作</h1>
+    <p id="confirm-desc" class="muted"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn secondary" autofocus>取消</button>
+      <button type="submit" value="confirm" id="confirm-ok-btn" class="btn danger">确认执行</button>
+    </form>
+  </dialog>
+
+  <dialog id="token-dialog" closedby="any" aria-labelledby="token-dialog-title">
+    <h1 id="token-dialog-title" class="dialog-title">重新验证访问令牌</h1>
+    <p class="muted small-text">当前已连接，如需切换令牌或重新验证可在此输入。</p>
+    <form method="dialog" id="token-dialog-form" class="stack-sm">
+      <label for="token-dialog-input" class="sr-only">访问令牌</label>
+      <input id="token-dialog-input" type="password" autocomplete="current-password" placeholder="粘贴新令牌">
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn secondary">取消</button>
+        <button type="submit" value="apply" class="btn primary">验证并应用</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="mkdir-dialog" closedby="any" aria-labelledby="mkdir-title">
+    <h1 id="mkdir-title" class="dialog-title">新建文件夹</h1>
+    <form method="dialog" id="mkdir-form" class="stack-sm">
+      <label for="mkdir-input" class="sr-only">文件夹名称</label>
+      <input id="mkdir-input" type="text" placeholder="输入文件夹名称" autofocus>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn secondary">取消</button>
+        <button type="submit" value="create" class="btn primary">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/app.js?v=1"></script>
+</body>
+</html>
