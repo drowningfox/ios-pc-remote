@@ -33,52 +33,34 @@ if (-not (Test-Path $pyExe)) {
     & $sysPy -m venv $venvDir
     & $pyExe -m pip install --upgrade pip -q
     & $pyExe -m pip install -r $reqFile
+    if ($LASTEXITCODE -ne 0) { throw "依赖安装失败。" }
+} else {
+    # Existing virtual environments predate the TLS bootstrap.
+    & $pyExe -c "import importlib.metadata as m,sys; sys.exit(0 if any(d.name.lower()=='cryptography' and int(d.version.split('.')[0])>=42 for d in m.distributions()) else 1)"
+    if ($LASTEXITCODE -ne 0) {
+        & $pyExe -m pip install "cryptography>=42"
+        if ($LASTEXITCODE -ne 0) { throw "无法安装 HTTPS 证书组件。" }
+    }
 }
 
-# Start server if port 9520 is not already listening
-$busy = Get-NetTCPConnection -LocalPort 9520 -State Listen -ErrorAction SilentlyContinue
-if ($busy) {
-    Write-Host "PC Remote LAN 已在后台运行 (端口 9520)。" -ForegroundColor Green
-} else {
+$port = 9520
+$cfg = Join-Path $root "config.json"
+if (Test-Path -LiteralPath $cfg) {
+    $port = [int](Get-Content -LiteralPath $cfg -Raw -Encoding UTF8 | ConvertFrom-Json).port
+}
+if (-not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
     $runner = if (Test-Path $pywExe) { $pywExe } else { $pyExe }
     Start-Process -FilePath $runner -ArgumentList "`"$serverPy`"" -WorkingDirectory $root -WindowStyle Hidden
-    Start-Sleep -Seconds 2
-    $check = Get-NetTCPConnection -LocalPort 9520 -State Listen -ErrorAction SilentlyContinue
-    if (-not $check) {
-        Write-Host "后台启动失败，请查看 logs\server.log。" -ForegroundColor Red
-        exit 1
-    }
-    Write-Host "PC Remote LAN 已在后台启动 (端口 9520)。" -ForegroundColor Green
-}
-
-# Detect best LAN IPv4 address (exclude loopback, virtual VPN/WSL/Docker/APIPA adapters)
-$lanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Where-Object {
-        $_.InterfaceAlias -notmatch "Loopback|WSL|vEthernet|Mihomo|Clash|Tailscale|ZeroTier|Hyper-V|VMware|VirtualBox|Bluetooth" -and
-        $_.IPAddress -notlike "169.254.*" -and
-        $_.IPAddress -notlike "127.*" -and
-        $_.IPAddress -notlike "198.18.*"
-    } |
-    Sort-Object { if ($_.InterfaceAlias -match "WLAN|Wi-Fi|以太网|Ethernet") { 0 } else { 1 } } |
-    Select-Object -First 1 -ExpandProperty IPAddress)
-
-if (-not $lanIp) { $lanIp = "127.0.0.1" }
-$lanUrl = "http://${lanIp}:9520"
-Write-Host ""
-Write-Host "手机浏览器访问地址: $lanUrl" -ForegroundColor Yellow
-
-$tokFile = Join-Path $root "access-token.txt"
-if (Test-Path $tokFile) {
-    $tok = (Get-Content $tokFile -Encoding UTF8 | Select-Object -Skip 1 -First 1)
-    if ($tok) {
-        $tok = $tok.Trim()
-        $fullUrl = "${lanUrl}/?token=${tok}"
-        $qrPath = Join-Path $root "login-qr.png"
-        & $pyExe -c "import qrcode; qrcode.make(r'$fullUrl').save(r'$qrPath')"
-        Write-Host "已生成扫码登录二维码: $qrPath (请勿发给他人)" -ForegroundColor Cyan
-        Write-Host "正在自动打开二维码图片，用手机相机扫一下即可直接连接..." -ForegroundColor Green
-        Start-Process $qrPath
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { break }
     }
 }
-Write-Host ""
-Write-Host "提示: 如果手机连同一 Wi-Fi 但打不开，请右键以管理员身份运行 setup-autostart.bat 放行专用网络 9520 端口。" -ForegroundColor Gray
+
+# Verify HTTPS against this installation's public certificate before pairing.
+& $pyExe $serverPy --pair
+if ($LASTEXITCODE -ne 0) { throw "无法生成配对码。请确认服务已更新并重启。" }
+$qrPath = Join-Path $root "login-qr.png"
+Write-Host "一次性配对二维码已保存到 $qrPath" -ForegroundColor Green
+Write-Host "仅在手机信任本机证书后扫码。重新运行 start.bat 可刷新二维码。"
+Invoke-Item -LiteralPath $qrPath

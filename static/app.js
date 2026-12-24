@@ -56,7 +56,7 @@
         ...(opts.headers || {}),
       },
     });
-    if (res.status === 401) {
+    if (res.status === 401 && url !== "/api/login") {
       showLogin();
       throw new Error("请先登录");
     }
@@ -119,6 +119,47 @@
   }
 
   const tokenDialog = $("token-dialog");
+
+  async function loadSessions() {
+    const list = $("session-list");
+    list.textContent = "正在读取登录设备…";
+    try {
+      const { devices } = await api("/api/sessions");
+      if (!tokenDialog.open) return;
+      list.replaceChildren();
+      for (const device of devices) {
+        const row = document.createElement("div");
+        row.className = "session-row";
+        const label = document.createElement("div");
+        label.textContent = device.device + (device.current ? " · 当前设备" : "");
+        const time = document.createElement("small");
+        time.textContent = new Date(device.issued * 1000).toLocaleString() + " 登录";
+        label.append(time);
+        row.append(label);
+        if (!device.current) {
+          const button = document.createElement("button");
+          button.className = "btn small danger-outline";
+          button.type = "button";
+          button.textContent = "撤销";
+          button.addEventListener("click", () => {
+            handleTwoTapConfirm(button, "确认撤销", async () => {
+              try {
+                await api("/api/sessions/" + device.id + "/revoke", { method: "POST" });
+                await loadSessions();
+              } catch (err) {
+                list.textContent = "撤销未确认，请重新打开设备列表。";
+              }
+            });
+          });
+          row.append(button);
+        }
+        list.append(row);
+      }
+    } catch (err) {
+      list.textContent = err.message;
+    }
+  }
+
   tokenDialog.addEventListener("close", async () => {
     const val = tokenDialog.returnValue;
     tokenDialog.returnValue = "";
@@ -127,7 +168,7 @@
     if (val !== "apply" || !tok) return;
     try {
       const r = await api("/api/login", { method: "POST", body: JSON.stringify({ token: tok }) });
-      showToast("令牌验证通过，已重新连接");
+      showToast("密钥验证通过，已重新连接");
       showApp(r.hostname);
     } catch (err) {
       showToast(err.message);
@@ -154,8 +195,25 @@
     }
   });
 
+  let sessionGeneration = 0;
   function showLogin() {
+    sessionGeneration++;
+    clearArmedConfirm();
+    if (tokenDialog.open) tokenDialog.close();
+    if (mkdirDialog.open) mkdirDialog.close();
+    $("session-list").replaceChildren();
     stopLive();
+    if (state.lastFrameUrl) URL.revokeObjectURL(state.lastFrameUrl);
+    state.lastFrameBlob = null;
+    state.lastFrameUrl = "";
+    state.wsConnected = false;
+    state.framePending = false;
+    $("screen-img").removeAttribute("src");
+    $("screen-img").hidden = true;
+    $("screen-placeholder").hidden = false;
+    $("screen-copy-btn").disabled = true;
+    $("screen-download-btn").removeAttribute("href");
+    $("screen-download-btn").classList.add("disabled-link");
     stopMetricsLoop();
     if (state.ws) { try { state.ws.close(); } catch {} state.ws = null; }
     clearTimeout(state.reconnectTimer);
@@ -164,6 +222,9 @@
   }
 
   function showApp(hostname) {
+    sessionGeneration++;
+    if (state.ws) { state.ws.close(); state.ws = null; }
+    $("login-error").textContent = "";
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     if (hostname) $("host-label").textContent = hostname;
@@ -185,17 +246,18 @@
     clearTimeout(state.reconnectTimer);
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
     setConnStatus("connecting");
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const ws = new WebSocket("wss://" + location.host + "/ws");
     state.ws = ws;
 
     ws.onopen = () => {
+      if (state.ws !== ws) return;
       state.wsConnected = true;
       state.reconnectDelay = 800;
       setConnStatus("online");
       if (state.liveActive) requestFrameLive();
     };
     ws.onmessage = (ev) => {
+      if (state.ws !== ws) return;
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === "frame" && msg.data) {
@@ -210,10 +272,19 @@
         }
       } catch {}
     };
-    ws.onclose = (ev) => {
+    ws.onclose = async (ev) => {
+      if (state.ws !== ws) return;
       state.wsConnected = false;
       state.framePending = false;
-      if (ev.code === 1008) {
+      let invalid = ev.code === 1008;
+      if (!invalid) {
+        try {
+          const session = await api("/api/session", { signal: AbortSignal.timeout(3000) });
+          invalid = !session.authenticated;
+        } catch { /* Offline. Keep the normal reconnect path. */ }
+      }
+      if (state.ws !== ws) return;
+      if (invalid) {
         showLogin();
         return;
       }
@@ -223,7 +294,7 @@
         state.reconnectDelay = Math.min(8000, Math.round(state.reconnectDelay * 1.5));
       }
     };
-    ws.onerror = () => setConnStatus("offline");
+    ws.onerror = () => { if (state.ws === ws) setConnStatus("offline"); };
   }
 
   function wsSend(payload) {
@@ -847,7 +918,7 @@
   async function copyPngPromiseToClipboard(pngPromise, silentFail = false) {
     if (!window.isSecureContext || !navigator.clipboard || typeof ClipboardItem === "undefined") {
       if (!silentFail) {
-        showToast("局域网 HTTP 受浏览器限制无法直接写入剪贴板，请点下载或长按画面拷贝", 3400);
+        showToast("浏览器无法直接写入剪贴板，请点下载或长按画面拷贝", 3400);
       }
       return false;
     }
@@ -861,6 +932,7 @@
   }
 
   function fetchFrameBlob() {
+    const generation = sessionGeneration;
     const monitor = Number($("monitor-select").value || 1);
     const quality = Number($("screen-q").value || 55);
     return fetch(`/api/screenshot?monitor=${monitor}&width=1080&quality=${quality}`, {
@@ -870,6 +942,9 @@
       if (r.status === 401) { showLogin(); throw new Error("未登录"); }
       if (!r.ok) throw new Error("抓屏失败");
       return r.blob();
+    }).then((blob) => {
+      if (sessionGeneration !== generation) throw new Error("登录状态已变更");
+      return blob;
     });
   }
 
@@ -1247,19 +1322,24 @@
   $("top-token-btn").addEventListener("click", () => {
     clearArmedConfirm();
     tokenDialog.showModal();
+    loadSessions();
   });
   $("top-logout-btn").addEventListener("click", (e) => {
     const btn = e.currentTarget;
     handleTwoTapConfirm(btn, "确认退出", async () => {
-      await api("/api/logout", { method: "POST" }).catch(() => {});
-      showLogin();
+      try {
+        await api("/api/logout", { method: "POST" });
+        showLogin();
+      } catch {
+        showToast("未确认退出，请检查网络后重试");
+      }
     });
   });
 
-  async function doLogin(token) {
+  async function doLogin(credentials) {
     $("login-error").textContent = "";
     try {
-      const r = await api("/api/login", { method: "POST", body: JSON.stringify({ token }) });
+      const r = await api("/api/login", { method: "POST", body: JSON.stringify(credentials) });
       showApp(r.hostname);
     } catch (err) {
       $("login-error").textContent = err.message;
@@ -1272,7 +1352,7 @@
     const token = $("token-input").value.trim();
     if (!token) return;
     $("token-input").value = "";
-    await doLogin(token);
+    await doLogin({ token });
   });
 
   if ("serviceWorker" in navigator) {
@@ -1280,11 +1360,17 @@
   }
 
   (async () => {
-    const params = new URLSearchParams(location.search);
-    const urlToken = params.get("token");
-    if (urlToken) {
-      history.replaceState(null, "", location.pathname);
-      await doLogin(urlToken);
+    // A fragment is never part of the page request. Clear it before redemption.
+    const pair = new URLSearchParams(location.hash.slice(1)).get("pair");
+    if (location.hash || location.search) history.replaceState(null, "", location.pathname);
+    if (location.protocol !== "https:") {
+      $("login-view").hidden = false;
+      $("login-form").hidden = true;
+      $("login-error").textContent = "请使用电脑端生成的 HTTPS 地址。";
+      return;
+    }
+    if (pair) {
+      await doLogin({ pair });
       return;
     }
     try {

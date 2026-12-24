@@ -19,7 +19,7 @@ from fastapi import HTTPException, Request, UploadFile
 SOURCE = Path(__file__).resolve().parents[1]
 
 
-class TransferTests(unittest.IsolatedAsyncioTestCase):
+class AppFixture(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -44,8 +44,14 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
             sys.modules, {"win_control": types.ModuleType("win_control"), spec.name: server}
         ):
             spec.loader.exec_module(server)
-        server.require_auth = lambda request: "test"
+        self.addCleanup(server.SESSIONS.db.close)
         self.root = server.TRANSFER.root
+
+
+class TransferTests(AppFixture):
+    def setUp(self):
+        super().setUp()
+        self.server.require_auth = lambda request: "test"
 
     async def test_new_and_existing_config(self):
         s = self.server

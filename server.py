@@ -15,16 +15,18 @@ import secrets
 import socket
 import sys
 import time
+import tempfile
 from typing import Any
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response as RawResponse
+from fastapi.responses import FileResponse, JSONResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 import psutil
 from pydantic import BaseModel
 
 import win_control
+from access_control import MAX_HOURS, Sessions, state_directory, write_pairing_images
 from transfer_folder import TransferFolder
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -36,7 +38,7 @@ LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 AUDIT_LOG = LOG_DIR / "actions.log"
 
-SESSION_COOKIE = "pc_remote_session"
+SESSION_COOKIE = "__Secure-pc_remote_session"
 MAX_LOGIN_FAILS = 5
 LOCKOUT_SECONDS = 900
 
@@ -72,41 +74,52 @@ def _detect_quick_apps() -> list[dict[str, str]]:
     ]
 
 
+def _write_local(path: Path, content: str) -> None:
+    # Use the ignored log directory on the same volume while replacing credentials.
+    with tempfile.NamedTemporaryFile("w", dir=LOG_DIR, encoding="utf-8", delete=False) as f:
+        temp = Path(f.name)
+        f.write(content)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def load_or_create_config() -> dict[str, Any]:
     if CONFIG_PATH.exists():
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        # Legacy installations may list whole drives. Never trust those settings.
-        cfg["allowed_file_roots"] = [str(TRANSFER.root)]
-        return cfg
-    plain_token = secrets.token_urlsafe(24)
-    salt_hex = secrets.token_hex(16)
-    session_secret = secrets.token_hex(32)
-    cfg = {
-        "host": "0.0.0.0",
-        "port": 9520,
-        "token_salt": salt_hex,
-        "token_hash": _hash_token(plain_token, salt_hex),
-        "session_secret": session_secret,
-        "session_ttl_hours": 720,
-        "allowed_file_roots": [str(TRANSFER.root)],
-        "max_upload_mb": 200,
-        "protected_processes": [
-            "system", "system idle process", "registry", "smss.exe", "csrss.exe",
-            "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
-            "dwm.exe", "fontdrvhost.exe", "sihost.exe", "explorer.exe", "msmpeng.exe",
-        ],
-        "quick_apps": _detect_quick_apps(),
-    }
-    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    TOKEN_FILE.write_text(
-        f"PC Remote LAN 访问令牌（请勿发给他人）:\n{plain_token}\n\n"
-        f"首次生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n",
-        encoding="utf-8",
-    )
+    else:
+        cfg = {
+            "host": "0.0.0.0",
+            "port": 9520,
+            "max_upload_mb": 200,
+            "protected_processes": [
+                "system", "system idle process", "registry", "smss.exe", "csrss.exe",
+                "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
+                "dwm.exe", "fontdrvhost.exe", "sihost.exe", "explorer.exe", "msmpeng.exe",
+            ],
+            "quick_apps": _detect_quick_apps(),
+        }
+    cfg["allowed_file_roots"] = [str(TRANSFER.root)]
+    cfg["session_ttl_hours"] = max(1, min(MAX_HOURS, int(cfg.get("session_ttl_hours", MAX_HOURS))))
+    # Legacy QR codes contained the permanent key. Retire it exactly once.
+    if cfg.get("auth_version") != 2:
+        if __name__ == "__main__" and len(sys.argv) > 1:
+            raise SystemExit("旧版服务尚未升级，请先停止旧服务，再重新启动新版。")
+        plain_token = secrets.token_urlsafe(32)
+        cfg["token_salt"] = secrets.token_hex(16)
+        cfg["token_hash"] = _hash_token(plain_token, cfg["token_salt"])
+        cfg.pop("session_secret", None)
+        cfg["auth_version"] = 2
+        _write_local(TOKEN_FILE, "PC Remote 手动登录密钥，请勿分享或拼入网址。\n"
+                     f"{plain_token}\n\n仅在自己的 HTTPS 登录页输入。\n")
+        _write_local(CONFIG_PATH, json.dumps(cfg, ensure_ascii=False, indent=2))
     return cfg
 
 
 CONFIG = load_or_create_config()
+STATE_DIR = state_directory(BASE_DIR)
+SESSIONS = Sessions(STATE_DIR, CONFIG["session_ttl_hours"])
 
 
 def audit(action: str, detail: str, ip: str) -> None:
@@ -142,47 +155,20 @@ def verify_token(candidate: str) -> bool:
     return hmac.compare_digest(calc, CONFIG["token_hash"])
 
 
-def make_session_cookie() -> str:
-    exp = int(time.time()) + int(CONFIG.get("session_ttl_hours", 720)) * 3600
-    nonce = secrets.token_hex(8)
-    payload = f"{exp}.{nonce}"
-    sig = hmac.new(CONFIG["session_secret"].encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{payload}.{sig}"
-
-
-def verify_session_cookie(cookie_val: str | None) -> bool:
-    if not cookie_val:
-        return False
-    parts = cookie_val.split(".")
-    if len(parts) != 3:
-        return False
-    exp_s, nonce, sig = parts
-    payload = f"{exp_s}.{nonce}"
-    expected = hmac.new(CONFIG["session_secret"].encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
-        return False
-    try:
-        return int(exp_s) > int(time.time())
-    except ValueError:
-        return False
+def _secure(conn: Request | WebSocket) -> bool:
+    return conn.scope["scheme"] in {"https", "wss"}
 
 
 def _same_origin_check(headers) -> bool:
     origin = headers.get("origin")
     if not origin:
         return True
-    host = headers.get("host") or ""
-    if not host:
-        return False
-    try:
-        parsed = urlparse(origin)
-        return parsed.netloc.lower() == host.split(",")[0].strip().lower()
-    except Exception:
-        return False
+    host = headers.get("host", "")
+    return bool(host) and origin.lower() == "https://" + host.lower()
 
 
 def require_auth(request: Request) -> str:
-    if not verify_session_cookie(request.cookies.get(SESSION_COOKIE)):
+    if not SESSIONS.valid(request.cookies.get(SESSION_COOKIE)):
         raise HTTPException(status_code=401, detail="未登录或会话已过期")
     return request.client.host if request.client else "unknown"
 
@@ -262,21 +248,24 @@ app = FastAPI(title="PC Remote LAN", docs_url=None, redoc_url=None, openapi_url=
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    if not _secure(request):
+        return JSONResponse({"detail": "仅支持 HTTPS 连接"}, status_code=403)
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
-        "script-src 'self'; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'"
+        "script-src 'self'; connect-src 'self' wss:; base-uri 'none'; frame-ancestors 'none'"
     )
-    if request.url.path.startswith("/api/"):
+    if request.url.path == "/" or request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
 class LoginBody(BaseModel):
-    token: str
+    token: str = ""
+    pair: str = ""
 
 
 class VolumeBody(BaseModel):
@@ -333,7 +322,7 @@ async def sw():
 
 @app.get("/api/session")
 async def get_session(request: Request):
-    authed = verify_session_cookie(request.cookies.get(SESSION_COOKIE))
+    authed = SESSIONS.valid(request.cookies.get(SESSION_COOKIE))
     return {"authenticated": authed, "hostname": socket.gethostname() if authed else ""}
 
 
@@ -346,29 +335,48 @@ async def login(body: LoginBody, request: Request, response: Response):
     if lock_rem > 0:
         audit("LOGIN_LOCKED", f"remaining={lock_rem}s", ip)
         raise HTTPException(status_code=429, detail=f"失败次数过多，请 {lock_rem} 秒后重试")
-    if not verify_token(body.token):
+    previous = request.cookies.get(SESSION_COOKIE)
+    agent = request.headers.get("user-agent", "")
+    cookie = None
+    if body.pair and not body.token and len(body.pair) == 43:
+        cookie = SESSIONS.create(agent, previous, pair=body.pair)
+    elif body.token and not body.pair and verify_token(body.token):
+        cookie = SESSIONS.create(agent, previous)
+    if cookie is None:
         _record_fail(ip)
-        audit("LOGIN_FAIL", "invalid token", ip)
-        raise HTTPException(status_code=401, detail="访问令牌错误")
+        audit("LOGIN_FAIL", "invalid credential", ip)
+        message = "二维码已失效，请在电脑端重新生成" if body.pair else "手动登录密钥错误"
+        raise HTTPException(status_code=401, detail=message)
     _clear_fail(ip)
-    cookie_val = make_session_cookie()
-    max_age = int(CONFIG.get("session_ttl_hours", 720)) * 3600
     response.set_cookie(
-        key=SESSION_COOKIE,
-        value=cookie_val,
-        max_age=max_age,
-        httponly=True,
-        samesite="lax",
-        secure=(request.url.scheme == "https"),
-        path="/",
+        key=SESSION_COOKIE, value=cookie, max_age=SESSIONS.lifetime, path="/",
+        httponly=True, samesite="lax", secure=True,
     )
     audit("LOGIN_OK", "session issued", ip)
     return {"ok": True, "hostname": socket.gethostname()}
 
 
 @app.post("/api/logout")
-async def logout(response: Response):
-    response.delete_cookie(SESSION_COOKIE, path="/")
+async def logout(request: Request, response: Response):
+    if not _same_origin_check(request.headers):
+        raise HTTPException(403, "非法的请求来源")
+    SESSIONS.logout(request.cookies.get(SESSION_COOKIE))
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True)
+    return {"ok": True}
+
+
+@app.get("/api/sessions")
+async def list_sessions(request: Request):
+    require_auth(request)
+    return {"devices": SESSIONS.devices(request.cookies[SESSION_COOKIE])}
+
+
+@app.post("/api/sessions/{sid}/revoke")
+async def revoke_session(sid: str, request: Request):
+    require_auth(request)
+    if not _same_origin_check(request.headers):
+        raise HTTPException(403, "非法的请求来源")
+    SESSIONS.revoke_other(sid, request.cookies[SESSION_COOKIE])
     return {"ok": True}
 
 
@@ -471,6 +479,7 @@ async def monitors(request: Request):
 async def screenshot(request: Request, monitor: int = 1, width: int = 1080, quality: int = 58):
     require_auth(request)
     data = await asyncio.to_thread(win_control.capture_monitor_jpeg, monitor, width, quality)
+    require_auth(request)
     return RawResponse(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
@@ -578,17 +587,23 @@ async def mkdir_api(body: MkdirBody, request: Request):
 
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
-    if not _same_origin_check(websocket.headers):
+    if not _secure(websocket) or not _same_origin_check(websocket.headers):
         await websocket.close(code=1008)
         return
-    if not verify_session_cookie(websocket.cookies.get(SESSION_COOKIE)):
+    cookie = websocket.cookies.get(SESSION_COOKIE)
+    if not SESSIONS.valid(cookie):
         await websocket.close(code=1008)
         return
     await websocket.accept()
     ip = websocket.client.host if websocket.client else "unknown"
     try:
-        while True:
-            raw = await websocket.receive_text()
+        while SESSIONS.valid(cookie):
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            if not SESSIONS.valid(cookie):
+                break
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
@@ -632,10 +647,14 @@ async def ws_endpoint(websocket: WebSocket):
                 )
             elif mtype == "master_vol":
                 res = await asyncio.to_thread(win_control.set_master_volume, int(msg.get("level", 50)))
+                if not SESSIONS.valid(cookie):
+                    break
                 await websocket.send_text(json.dumps({"type": "audio", "data": res}))
             elif mtype == "master_mute":
                 val = msg.get("muted")
                 res = await asyncio.to_thread(win_control.set_master_mute, None if val is None else bool(val))
+                if not SESSIONS.valid(cookie):
+                    break
                 await websocket.send_text(json.dumps({"type": "audio", "data": res}))
             elif mtype == "screenshot":
                 data = await asyncio.to_thread(
@@ -644,10 +663,13 @@ async def ws_endpoint(websocket: WebSocket):
                     int(msg.get("width", 960)),
                     int(msg.get("quality", 50)),
                 )
+                if not SESSIONS.valid(cookie):
+                    break
                 b64 = base64.b64encode(data).decode("ascii")
                 await websocket.send_text(json.dumps({"type": "frame", "data": b64}))
             elif mtype == "metrics":
                 await websocket.send_text(json.dumps({"type": "metrics", "data": collect_metrics()}))
+        await websocket.close(code=1008)
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -667,10 +689,23 @@ def main() -> None:
         if sys.stderr is None:
             sys.stderr = log_fh
 
+    from local_tls import ensure_certificate, lan_address
+
     psutil.cpu_percent(interval=None)
+    host = str(CONFIG.get("host", "0.0.0.0"))
+    address = lan_address(host)
+    # Login tasks may start before Wi-Fi. Do not issue a loopback-only certificate.
+    for _ in range(30):
+        if host != "0.0.0.0" or address != "127.0.0.1":
+            break
+        time.sleep(2)
+        address = lan_address(host)
+    if host == "0.0.0.0" and address == "127.0.0.1":
+        raise SystemExit("未找到局域网地址，请连接网络后重新启动。")
+    cert, key = ensure_certificate(STATE_DIR, address)
     uvicorn.run(
         app,
-        host=str(CONFIG.get("host", "0.0.0.0")),
+        host=host, ssl_certfile=str(cert), ssl_keyfile=str(key), proxy_headers=False,
         port=int(CONFIG.get("port", 9520)),
         log_level="warning",
         use_colors=False,
@@ -680,4 +715,16 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--pair"]:
+        from local_tls import pairing_origin
+
+        origin = pairing_origin(STATE_DIR, str(CONFIG.get("host", "0.0.0.0")), int(CONFIG["port"]))
+        print("手机访问地址", origin)
+        write_pairing_images(SESSIONS, {BASE_DIR / "login-qr.png": origin})
+    elif sys.argv[1:] == ["--revoke-all"]:
+        SESSIONS.revoke_all()
+        print("所有设备已退出，未使用的二维码已作废。")
+    elif len(sys.argv) == 1:
+        main()
+    else:
+        raise SystemExit("不支持的启动参数")

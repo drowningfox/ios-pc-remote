@@ -888,6 +888,30 @@ dialog::backdrop {
   font-weight: 700;
 }
 
+#session-list {
+  max-height: 37dvh;
+  overflow-y: auto;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.session-row small {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+}
+
+.session-row button {
+  flex-shrink: 0;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

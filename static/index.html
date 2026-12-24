@@ -11,7 +11,7 @@
   <title>PC Remote LAN</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 <body>
   <section id="login-view" class="login-screen" hidden>
@@ -20,10 +20,10 @@
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>PC Remote</h1>
       </div>
-      <p class="muted">输入电脑端生成的访问令牌以解锁控制面板。</p>
+      <p class="muted">扫描电脑端的 5 分钟一次性二维码，或输入手动登录密钥。</p>
       <form id="login-form" class="login-form">
-        <label for="token-input" class="sr-only">访问令牌</label>
-        <input id="token-input" type="password" autocomplete="current-password" placeholder="粘贴访问令牌" required>
+        <label for="token-input" class="sr-only">手动登录密钥</label>
+        <input id="token-input" type="password" autocomplete="current-password" placeholder="粘贴手动登录密钥" required>
         <button id="login-btn" type="submit" class="btn primary wide">连接电脑</button>
       </form>
       <p id="login-error" class="error-text" role="alert"></p>
@@ -41,7 +41,7 @@
         <button type="button" id="top-lock-btn" class="icon-btn" aria-label="锁屏">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg>
         </button>
-        <button type="button" id="top-token-btn" class="icon-btn" aria-label="切换或重新输入令牌">
+        <button type="button" id="top-token-btn" class="icon-btn" aria-label="管理登录设备和手动密钥">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.65 10A5.99 5.99 0 0 0 7 6a6 6 0 1 0 5.65 8H17v4h4v-4h2v-4H12.65zM7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
         </button>
         <button type="button" id="top-logout-btn" class="icon-btn" aria-label="退出登录">
@@ -360,14 +360,15 @@
   </div>
 
   <dialog id="token-dialog" closedby="any" aria-labelledby="token-dialog-title">
-    <h1 id="token-dialog-title" class="dialog-title">重新验证访问令牌</h1>
-    <p class="muted small-text">当前已连接，如需切换令牌或重新验证可在此输入。</p>
+    <h1 id="token-dialog-title" class="dialog-title">登录设备</h1>
+    <div id="session-list" aria-live="polite"></div>
+    <p class="muted small-text">撤销后，该设备需要重新登录。</p>
     <form method="dialog" id="token-dialog-form" class="stack-sm">
-      <label for="token-dialog-input" class="sr-only">访问令牌</label>
-      <input id="token-dialog-input" type="password" autocomplete="current-password" placeholder="粘贴新令牌">
+      <label for="token-dialog-input" class="sr-only">手动登录密钥</label>
+      <input id="token-dialog-input" type="password" autocomplete="current-password" placeholder="重新验证时输入手动密钥">
       <div class="dialog-actions">
-        <button type="submit" value="cancel" class="btn secondary">取消</button>
-        <button type="submit" value="apply" class="btn primary">验证并应用</button>
+        <button type="submit" value="cancel" class="btn secondary" autofocus>关闭</button>
+        <button type="submit" value="apply" class="btn primary">重新验证</button>
       </div>
     </form>
   </dialog>
@@ -385,6 +386,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

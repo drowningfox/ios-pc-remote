@@ -7,3 +7,4 @@ mss>=9.0
 pillow>=10.4
 python-multipart>=0.0.12
 qrcode>=7.4
+cryptography>=42
