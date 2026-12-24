@@ -15,8 +15,14 @@
 
 ### 前置要求
 
-- 安装 **Python 3.10 及以上版本**（推荐 3.11 或 3.12，下载：[python.org](https://www.python.org/downloads/)，安装时勾选 **Add Python to PATH**）。
+- 安装 **Python 3.11 及以上版本**（推荐 64 位，下载：[python.org](https://www.python.org/downloads/)，安装时勾选 **Add Python to PATH**）。
 - 手机与电脑连在**同一个 Wi-Fi**（或者电脑连手机个人热点）。
+
+### 安装与更新依赖
+
+`start.bat` 使用独立的 `.venv`。依赖版本符合 `requirements.txt` 时，检查过程不需要联网。首次安装或清单变化时，启动脚本按清单安装并核对安装包的 SHA-256 校验值。安装或校验失败时不会启动新服务。
+
+升级前请运行 `stop.bat`，然后运行 `start.bat`。如果旧环境使用 Python 3.10，请安装新版 Python，将旧 `.venv` 改名为 `.venv-backup`，再运行 `start.bat`。保留原有配置和密钥文件。
 
 ### 首次连接
 
