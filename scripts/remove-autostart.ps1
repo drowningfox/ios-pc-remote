@@ -9,10 +9,12 @@ if ($t) {
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
-    $rule = Get-NetFirewallRule -DisplayName "PC Remote LAN TCP 9520" -ErrorAction SilentlyContinue
-    if ($rule) {
-        Remove-NetFirewallRule -DisplayName "PC Remote LAN TCP 9520" -ErrorAction SilentlyContinue
-        Write-Host "已移除防火墙规则: PC Remote LAN TCP 9520" -ForegroundColor Green
+    $rules = Get-NetFirewallRule -DisplayName "PC Remote LAN TCP *" -ErrorAction SilentlyContinue
+    if ($rules) {
+        $rules | ForEach-Object {
+            Remove-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue
+            Write-Host "已移除防火墙规则: $($_.DisplayName)" -ForegroundColor Green
+        }
     }
 }
 
