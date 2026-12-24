@@ -25,8 +25,10 @@ import psutil
 from pydantic import BaseModel
 
 import win_control
+from transfer_folder import TransferFolder
 
 BASE_DIR = Path(__file__).resolve().parent
+TRANSFER = TransferFolder(BASE_DIR, "PCRemote-LAN-Transfer")
 CONFIG_PATH = BASE_DIR / "config.json"
 TOKEN_FILE = BASE_DIR / "access-token.txt"
 STATIC_DIR = BASE_DIR / "static"
@@ -46,24 +48,6 @@ _last_net_time = time.monotonic()
 def _hash_token(token: str, salt_hex: str) -> str:
     dk = hashlib.pbkdf2_hmac("sha256", token.encode("utf-8"), bytes.fromhex(salt_hex), 120_000)
     return dk.hex()
-
-
-def _detect_default_file_roots() -> list[str]:
-    home = Path.home()
-    roots: list[str] = []
-    for sub in ("Desktop", "Downloads", "Documents"):
-        p = home / sub
-        if p.exists():
-            roots.append(str(p))
-    # Also include non-system fixed drives (e.g. D:\, E:\)
-    sys_drive = os.environ.get("SystemDrive", "C:").upper().rstrip("\\") + "\\"
-    for part in psutil.disk_partitions(all=False):
-        if "cdrom" in part.opts.lower() or not part.fstype:
-            continue
-        mp = part.mountpoint
-        if mp.upper() != sys_drive and os.path.exists(mp):
-            roots.append(mp)
-    return roots or [str(home)]
 
 
 def _detect_quick_apps() -> list[dict[str, str]]:
@@ -90,7 +74,10 @@ def _detect_quick_apps() -> list[dict[str, str]]:
 
 def load_or_create_config() -> dict[str, Any]:
     if CONFIG_PATH.exists():
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        # Legacy installations may list whole drives. Never trust those settings.
+        cfg["allowed_file_roots"] = [str(TRANSFER.root)]
+        return cfg
     plain_token = secrets.token_urlsafe(24)
     salt_hex = secrets.token_hex(16)
     session_secret = secrets.token_hex(32)
@@ -101,7 +88,7 @@ def load_or_create_config() -> dict[str, Any]:
         "token_hash": _hash_token(plain_token, salt_hex),
         "session_secret": session_secret,
         "session_ttl_hours": 720,
-        "allowed_file_roots": _detect_default_file_roots(),
+        "allowed_file_roots": [str(TRANSFER.root)],
         "max_upload_mb": 200,
         "protected_processes": [
             "system", "system idle process", "registry", "smss.exe", "csrss.exe",
@@ -198,29 +185,6 @@ def require_auth(request: Request) -> str:
     if not verify_session_cookie(request.cookies.get(SESSION_COOKIE)):
         raise HTTPException(status_code=401, detail="未登录或会话已过期")
     return request.client.host if request.client else "unknown"
-
-
-def _allowed_roots() -> list[Path]:
-    roots: list[Path] = []
-    for raw in CONFIG.get("allowed_file_roots", []):
-        p = Path(raw)
-        if p.exists():
-            roots.append(Path(os.path.realpath(str(p))))
-    return roots
-
-
-def _resolve_safe_path(raw_path: str) -> Path:
-    if not raw_path:
-        raise HTTPException(status_code=400, detail="路径不能为空")
-    target = Path(os.path.realpath(raw_path))
-    for root in _allowed_roots():
-        try:
-            common = os.path.commonpath([str(target), str(root)])
-            if common.lower() == str(root).lower():
-                return target
-        except ValueError:
-            continue
-    raise HTTPException(status_code=403, detail="该路径不在允许访问的白名单目录中")
 
 
 def collect_metrics() -> dict[str, Any]:
@@ -540,42 +504,32 @@ async def launch(body: LaunchBody, request: Request):
 @app.get("/api/files/roots")
 async def file_roots(request: Request):
     require_auth(request)
-    return {"roots": [{"label": str(r), "path": str(r)} for r in _allowed_roots()]}
+    root = TRANSFER.resolve("/")
+    return {"roots": [{"label": root.name, "path": "/"}]}
 
 
 @app.get("/api/files")
 async def list_files(request: Request, path: str = Query(...)):
     require_auth(request)
-    target = _resolve_safe_path(path)
-    if not target.exists() or not target.is_dir():
+    target = TRANSFER.resolve(path)
+    if not target.is_dir():
         raise HTTPException(status_code=404, detail="目录不存在")
     entries: list[dict[str, Any]] = []
     try:
-        for item in target.iterdir():
-            try:
-                st = item.stat()
-                entries.append({
-                    "name": item.name,
-                    "path": str(item),
-                    "is_dir": item.is_dir(),
-                    "size": 0 if item.is_dir() else st.st_size,
-                    "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
-                })
-            except OSError:
-                continue
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="无权读取此目录")
+        for item, st, is_dir in TRANSFER.entries(target):
+            entries.append({
+                "name": item.name,
+                "path": TRANSFER.key(item),
+                "is_dir": is_dir,
+                "size": 0 if is_dir else st.st_size,
+                "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            })
+    except OSError:
+        raise HTTPException(status_code=403, detail="无权读取此目录") from None
     entries.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-    parent_path = str(target.parent)
-    try:
-        _resolve_safe_path(parent_path)
-        can_up = parent_path.lower() != str(target).lower()
-    except HTTPException:
-        can_up = False
-        parent_path = ""
     return {
-        "path": str(target),
-        "parent": parent_path if can_up else "",
+        "path": TRANSFER.key(target),
+        "parent": "" if target == TRANSFER.root else TRANSFER.key(target.parent),
         "entries": entries[:500],
     }
 
@@ -583,7 +537,7 @@ async def list_files(request: Request, path: str = Query(...)):
 @app.get("/api/files/download")
 async def download_file(request: Request, path: str = Query(...)):
     ip = require_auth(request)
-    target = _resolve_safe_path(path)
+    target = TRANSFER.resolve(path)
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="文件不存在")
     audit("FILE_DL", str(target), ip)
@@ -601,13 +555,7 @@ async def upload_file(request: Request, directory: str = Form(...), file: Upload
     ip = require_auth(request)
     if not _same_origin_check(request.headers):
         raise HTTPException(status_code=403, detail="非法的请求来源")
-    dest_dir = _resolve_safe_path(directory)
-    if not dest_dir.exists() or not dest_dir.is_dir():
-        raise HTTPException(status_code=404, detail="目标目录不存在")
-    raw_name = os.path.basename(file.filename or "upload.bin").strip()
-    if not raw_name or raw_name in (".", ".."):
-        raise HTTPException(status_code=400, detail="非法文件名")
-    dest = _resolve_safe_path(str(dest_dir / raw_name))
+    dest = TRANSFER.resolve(directory, child=file.filename or "upload.bin")
     max_bytes = int(CONFIG.get("max_upload_mb", 200)) * 1024 * 1024
     written = 0
     try:
@@ -633,14 +581,10 @@ async def mkdir_api(body: MkdirBody, request: Request):
     ip = require_auth(request)
     if not _same_origin_check(request.headers):
         raise HTTPException(status_code=403, detail="非法的请求来源")
-    name = body.name.strip()
-    if not name or any(c in name for c in '\\/:*?"<>|') or name in (".", ".."):
-        raise HTTPException(status_code=400, detail="文件夹名称包含非法字符")
-    parent = _resolve_safe_path(body.parent)
-    new_dir = _resolve_safe_path(str(parent / name))
+    new_dir = TRANSFER.resolve(body.parent, child=body.name.strip())
     new_dir.mkdir(parents=False, exist_ok=True)
     audit("FILE_MKDIR", str(new_dir), ip)
-    return {"ok": True, "path": str(new_dir)}
+    return {"ok": True, "path": TRANSFER.key(new_dir)}
 
 
 @app.websocket("/ws")
