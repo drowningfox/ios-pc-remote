@@ -555,21 +555,10 @@ async def upload_file(request: Request, directory: str = Form(...), file: Upload
     ip = require_auth(request)
     if not _same_origin_check(request.headers):
         raise HTTPException(status_code=403, detail="非法的请求来源")
-    dest = TRANSFER.resolve(directory, child=file.filename or "upload.bin")
-    max_bytes = int(CONFIG.get("max_upload_mb", 200)) * 1024 * 1024
-    written = 0
     try:
-        with dest.open("wb") as out:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > max_bytes:
-                    out.close()
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(status_code=413, detail=f"超过上传大小上限 ({CONFIG.get('max_upload_mb', 200)} MB)")
-                out.write(chunk)
+        dest, written = await TRANSFER.save_upload(
+            directory, file, int(CONFIG.get("max_upload_mb", 200))
+        )
     finally:
         await file.close()
     audit("FILE_UP", f"{dest} ({written} bytes)", ip)

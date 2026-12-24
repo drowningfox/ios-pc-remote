@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
 
 # Keep local settings, authentication material and their usual copies out of transfers.
@@ -99,6 +101,52 @@ class TransferFolder:
             raise HTTPException(404, "文件或目录不存在") from None
         except (OSError, RuntimeError, ValueError):
             raise HTTPException(403, "无法访问传输目录中的该项") from None
+
+    async def save_upload(self, directory: str, file: UploadFile, max_mb: int) -> tuple[Path, int]:
+        """Publish complete uploads only, without replacing an existing name."""
+        name = file.filename or "upload.bin"
+        dest = self.resolve(directory, child=name)
+        conflict = "已有同名文件或文件夹，请改名后再上传"
+        if dest.exists():
+            raise HTTPException(409, conflict)
+
+        # Dot-prefixed staging files are inaccessible through the transfer API.
+        written = 0
+        pending = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=dest.parent, prefix=".pcr-", suffix=".part", delete=False
+            ) as out:
+                identity = os.fstat(out.fileno())
+                pending = Path(out.name)
+                while chunk := await file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_mb * 1024 * 1024:
+                        raise HTTPException(413, f"超过上传大小上限 ({max_mb} MB)")
+                    out.write(chunk)
+
+            # The target directory or filename may have changed during an await.
+            dest = self.resolve(directory, child=name)
+            if not os.path.samestat(identity, _inspect(pending)):
+                raise HTTPException(409, "上传临时文件已变更，请重新上传")
+            try:
+                if os.name == "nt":
+                    # Windows rename fails if another upload won the same name.
+                    pending.rename(dest)
+                    pending = None
+                else:
+                    # POSIX rename would replace the target. Link only if absent.
+                    os.link(pending, dest)
+            except FileExistsError:
+                raise HTTPException(409, conflict) from None
+            return dest, written
+        finally:
+            if pending is not None:
+                try:
+                    if os.path.samestat(identity, pending.lstat()):
+                        pending.unlink()
+                except FileNotFoundError:
+                    pass
 
     def key(self, path: Path) -> str:
         return "/" + "/".join(path.relative_to(self.root).parts)

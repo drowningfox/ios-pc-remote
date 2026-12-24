@@ -1,5 +1,6 @@
 """Run from the project directory with python -m unittest discover -s tests."""
 
+import asyncio
 import importlib.util
 import io
 import json
@@ -83,6 +84,67 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listing["entries"][0]["path"], "/手机资料/notes 1.txt")
         download = await s.download_file(self.request, listing["entries"][0]["path"])
         self.assertEqual(Path(download.path).read_bytes(), b"test content")
+
+    async def test_conflicts_keep_existing_files_and_folders(self):
+        original = self.root / "报告.txt"
+        original.write_bytes(b"original")
+        folder = self.root / "folder"
+        folder.mkdir()
+        for name, content in [(original.name, b"new"), (original.name, b"x" * 1048577),
+                              (folder.name, b"new")]:
+            upload = UploadFile(io.BytesIO(content), filename=name)
+            with self.subTest(name=name, size=len(content)), self.assertRaises(HTTPException) as err:
+                await self.server.upload_file(self.request, "/", upload)
+            self.assertEqual(err.exception.status_code, 409)
+            self.assertTrue(upload.file.closed)
+            self.assertEqual(original.read_bytes(), b"original")
+            self.assertTrue(folder.is_dir())
+        self.assertCountEqual(self.root.iterdir(), [folder, original])
+
+    async def test_overlapping_uploads_only_publish_one_complete_file(self):
+        s = self.server
+        name = "photo.jpg"
+        slow = UploadFile(io.BytesIO(b"partial"), filename=name)
+        fast = UploadFile(io.BytesIO(b"finished"), filename=name)
+        read = slow.read
+
+        async def interleave(size):
+            chunk = await read(size)
+            if not chunk:
+                # The first request is still open while a second upload finishes.
+                self.assertEqual((await s.list_files(self.request, "/"))["entries"], [])
+                staged, = self.root.iterdir()
+                with self.assertRaises(HTTPException):
+                    await s.download_file(self.request, "/" + staged.name)
+                result = await s.upload_file(self.request, "/", fast)
+                self.assertEqual(result, {"ok": True, "name": name, "size": 8})
+            return chunk
+
+        with patch.object(slow, "read", interleave), self.assertRaises(HTTPException) as err:
+            await s.upload_file(self.request, "/", slow)
+        self.assertEqual(err.exception.status_code, 409)
+        self.assertEqual(list(self.root.iterdir()), [self.root / name])
+        self.assertEqual((self.root / name).read_bytes(), b"finished")
+
+    async def test_oversize_upload_leaves_no_file(self):
+        upload = UploadFile(io.BytesIO(b"x" * 1048577), filename="large.bin")
+        with self.assertRaises(HTTPException) as err:
+            await self.server.upload_file(self.request, "/", upload)
+        self.assertEqual(err.exception.status_code, 413)
+        self.assertTrue(upload.file.closed)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    async def test_interrupted_upload_cleans_only_its_staging_file(self):
+        other = self.root / ".pcr-other.part"
+        other.write_bytes(b"keep")
+        for error in (ConnectionError, asyncio.CancelledError):
+            upload = UploadFile(io.BytesIO(), filename="interrupted.txt")
+            with patch.object(upload, "read", side_effect=[b"partial", error]):
+                with self.assertRaises(error):
+                    await self.server.upload_file(self.request, "/", upload)
+            self.assertTrue(upload.file.closed)
+            self.assertEqual(list(self.root.iterdir()), [other])
+            self.assertEqual(other.read_bytes(), b"keep")
 
     async def test_other_locations_and_protected_names(self):
         s = self.server

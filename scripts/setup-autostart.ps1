@@ -39,32 +39,15 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName "PCRemoteLAN" -Action $action -Trigger $trigger -Settings $settings -Description "PC Remote LAN local web controller (port $port)" -Force | Out-Null
 Write-Host "已配置开机自启任务: PCRemoteLAN" -ForegroundColor Green
 
-# 2. Clean auto-generated Private inbound Block rules for pythonw.exe and bind Private Allow rule to pythonw.exe
+# 2. Manage only this installation's Private inbound Allow rule.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
-    $targets = @($realPyw.ToLowerInvariant(), $pywExe.ToLowerInvariant()) | Select-Object -Unique
-    $blocked = Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue | Where-Object {
-        $_.Profile.ToString() -match "Private|Any"
-    }
-    $removedCount = 0
-    foreach ($br in $blocked) {
-        $app = $br | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue
-        if ($app -and $app.Program -and ($targets -contains $app.Program.ToLowerInvariant())) {
-            Remove-NetFirewallRule -Name $br.Name -ErrorAction SilentlyContinue
-            $removedCount++
-        }
-    }
-    if ($removedCount -gt 0) {
-        Write-Host "已自动清理 $removedCount 条 Windows 防火墙针对 pythonw.exe 的专用网络拦截规则。" -ForegroundColor Cyan
-    }
-
-    $ruleName = "PC Remote LAN TCP $port"
-    if (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue) {
-        Set-NetFirewallRule -DisplayName $ruleName -Program $realPyw -Protocol TCP -LocalPort $port -Profile Private -Enabled True -Action Allow | Out-Null
-        Write-Host "已更新防火墙放行规则 (绑定 pythonw.exe): $ruleName" -ForegroundColor Green
-    } else {
-        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Program $realPyw -Profile Private | Out-Null
-        Write-Host "已放行 Windows 防火墙专用网络端口 (绑定 pythonw.exe): TCP $port" -ForegroundColor Green
+    . (Join-Path $PSScriptRoot "firewall.ps1")
+    try {
+        Sync-PCRemoteLanFirewallRule -InstallRoot $root -Program $realPyw -Port $port
+        Write-Host "已为本安装目录配置专用网络放行规则，TCP $port。已有的拦截规则保持不变。" -ForegroundColor Green
+    } catch {
+        Write-Warning "未能配置本安装目录的防火墙规则。请检查规则归属和系统权限。$($_.Exception.Message)"
     }
 } else {
     Write-Host "当前非管理员权限，已跳过防火墙放行。如手机无法连接，请右键以管理员身份再运行一次 setup-autostart.bat。" -ForegroundColor Yellow
